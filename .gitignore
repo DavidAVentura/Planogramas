@@ -17,6 +17,26 @@ back/.env.local
 back/.env.*.local
 # Conexión a PROD para migraciones (`npm run migrate:prod`); la plantilla es conexion.prod.example.json.
 back/conexion.prod.json
+# T-01 (plantillas/gitignore-seguridad.md): cualquier .env de ambiente o conexión local, en cualquier carpeta.
+.env.*
+!.env.example
+conexion*.json
+!conexion*.example.json
+secrets.json
+local.settings.json
+*.publishsettings
+*.pubxml
+*.pubxml.user
+
+# ─── LLAVES Y CERTIFICADOS ───────────────────────────────────────────────────
+*.pfx
+*.p12
+*.pem
+*.key
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
 
 # ─── LOGS ────────────────────────────────────────────────────────────────────
 logs/
@@ -47,6 +67,8 @@ coverage/
 
 # ─── ARCHIVOS TEMPORALES DEL PROYECTO ────────────────────────────────────────
 *.zip
+*.7z
+*.tgz
 planograma-*.png
 revision-*.png
 
@@ -62,3 +84,9 @@ temp/
 # Espejo auto-generado por Postman Cloud; solo la colección importable se edita a mano.
 postman/*
 !postman/planogramas-import.postman_collection.json
+
+# --- HERRAMIENTAS LOCALES (T-01) ---
+# Configuración local de Claude Code (permisos y rutas del equipo de cada desarrollador).
+.claude/settings.local.json
+.claude/launch.json
+.claude/worktrees/
