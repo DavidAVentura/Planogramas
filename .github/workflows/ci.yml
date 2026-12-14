@@ -5,7 +5,7 @@
 # - Cualquier falla detiene el pipeline: secretos (gitleaks), back (sintaxis, pruebas, npm audit) y
 #   front (lint, tipos, pruebas, npm audit, build).
 #
-# Versiones fijas: runner ubuntu-24.04, Node 24.11.0 y acciones por SHA (comentario con la versión).
+# Versiones fijas: runner ubuntu-24.04, Node 24.22.3 y acciones por SHA (comentario con la versión).
 # Para subirlas: un commit propio que cambie la versión y el SHA (DESPLIEGUE_AZURE.md, "CI/CD").
 
 name: CI
@@ -22,7 +22,7 @@ on:
 permissions: {}
 
 env:
-  NODE_VERSION: '24.11.0'
+  NODE_VERSION: '24.22.3'
   # URL ficticia solo para compilar en CI; el build que se publica usa la variable del ambiente.
   VITE_API_URL_CI: 'https://api-ci.ejemplo.com/api/v1'
 

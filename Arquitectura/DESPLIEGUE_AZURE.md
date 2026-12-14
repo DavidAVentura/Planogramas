@@ -317,7 +317,7 @@ curl -sI https://<swa>/assets/<archivo>.js
 Esquema común con Scraping (decisión del 2026-12-14): nada llega a DEV o PROD sin pasar el CI, y nada se publica
 desde un equipo.
 
-**`ci.yml` (bloqueante).** Tres jobs en paralelo, runner `ubuntu-24.04`, Node `24.11.0`:
+**`ci.yml` (bloqueante).** Tres jobs en paralelo, runner `ubuntu-24.04`, Node `24.22.3`:
 
 | Job | Pasos |
 |---|---|
