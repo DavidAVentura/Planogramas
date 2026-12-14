@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { authService } from '../services/auth.service';
+import { authService, avisarSalidaAlServidor } from '../services/auth.service';
 import { sesionService } from '../services/sesion.service';
 import type { UsuarioSesion } from '../types/usuario';
 import {
@@ -135,7 +135,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const cerrarSesion = useCallback(() => sesionService.invalidar(), []);
+  // Logout: primero el backend (necesita el token), después la sesión local, aunque el backend falle.
+  const cerrarSesion = useCallback(() => {
+    void avisarSalidaAlServidor().finally(() => sesionService.invalidar());
+  }, []);
 
   const modos = useMemo(() => modosDisponibles(usuario), [usuario]);
   const rol = resolverModo(modos, rolElegido);

@@ -15,4 +15,7 @@ router.get('/sesion', controller.obtenerSesion);
 // POST /auth/keepalive — latido periódico del front para que la sesión CAO no se venza
 router.post('/keepalive', controller.mantenerSesion);
 
+// POST /auth/salir — logout del lado de SIP (el token deja de servir en este backend)
+router.post('/salir', controller.cerrarSesion);
+
 module.exports = router;

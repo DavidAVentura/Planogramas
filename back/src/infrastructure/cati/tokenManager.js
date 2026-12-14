@@ -3,12 +3,22 @@
  * Intercambia el JWT CAO del usuario de la request actual (lo deja el middleware de
  * autenticación en el contexto de la solicitud) por un accessToken de CATI
  * (POST {CATI_BASE_URL}/Auth/exchange) y lo cachea en memoria por token CAO hasta que expira.
+ *
+ * Sesión de CATI (documentación del nuevo CATI, 2026-12-07): el exchange devuelve
+ *   { success, message, data: { accessToken (30 min), accessTokenExpiresAt,
+ *                               refreshToken (120 min, de un solo uso), refreshTokenExpiresAt }, ... }
+ * Regla (DECISIONES-FASE9, índice del proyecto): **SIP no usa POST /Auth/refresh**. Al vencer el
+ * accessToken se vuelve a canjear el token de CAO, para que el acceso a CATI quede atado a la sesión
+ * de CAO (un refresh daría 120 min nuevos sin volver a revisar CAO). Como SIP no usa el refreshToken,
+ * se revoca en cuanto llega (POST /Auth/logout, sin esperar la respuesta).
+ * olvidarSesion() borra el accessToken cacheado de un token de CAO (logout de SIP).
  */
 
 const env                  = require('../../config/env');
 const { obtenerContexto }  = require('../http/contextoSolicitud');
 
 const TIMEOUT_EXCHANGE_MS = 5000;
+const TIMEOUT_LOGOUT_MS   = 5000;
 const MENSAJE_CATI_NO_DISPONIBLE = 'CATI no está disponible en este momento';
 const MARGEN_EXPIRACION_MS = 60 * 1000;
 const TTL_FALLBACK_MS      = 10 * 60 * 1000; // si el JWT no trae `exp` decodificable
@@ -68,15 +78,45 @@ async function intercambiarToken(tokenCAO) {
   } catch (err) {
     throw errorServicioNoDisponible(new Error(`cuerpo ilegible (${err.name})`));
   }
-  // CATI puede envolver la respuesta en { data: {...} } o devolverla plana; no hay forma de
-  // confirmarlo desde esta red (10.20.12.9 solo es alcanzable por VPN/red interna de Cemaco),
-  // así que se soportan ambas formas.
-  const accessToken = body?.data?.accessToken ?? body?.accessToken;
+  // Forma documentada: { success, data: { accessToken, refreshToken, ... } }. Se acepta también la
+  // forma plana mientras no se confirme qué versión de CATI usa cada ambiente (ver Arquitectura/CAO.md).
+  if (body?.success === false) {
+    throw errorServicioNoDisponible(new Error('exchange con success=false'));
+  }
+  const datos = body?.data ?? body;
+  const accessToken = datos?.accessToken;
   if (!accessToken) {
     throw errorServicioNoDisponible(new Error('exchange sin accessToken'));
   }
-
+  revocarRefreshToken(datos?.refreshToken);
   return accessToken;
+}
+
+/**
+ * Revoca en CATI el refreshToken que SIP no va a usar. Nunca lanza ni bloquea: si falla, solo
+ * registra el motivo (nunca el token).
+ * @param {unknown} refreshToken
+ */
+function revocarRefreshToken(refreshToken) {
+  if (typeof refreshToken !== 'string' || refreshToken === '') return;
+  fetch(`${env.cati.baseUrl}/Auth/logout`, {
+    method:  'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': env.cati.apiKey },
+    body:    JSON.stringify({ refreshToken }),
+    signal:  AbortSignal.timeout(TIMEOUT_LOGOUT_MS),
+  }).then((response) => {
+    if (!response.ok) console.warn(`[tokenManager] CATI respondió ${response.status} al revocar el refreshToken`);
+  }, (err) => {
+    console.warn('[tokenManager] No se pudo revocar el refreshToken de CATI:', err?.name, err?.message);
+  });
+}
+
+/**
+ * Logout de SIP: olvida el accessToken de CATI asociado a un token de CAO.
+ * @param {string} tokenCAO
+ */
+function olvidarSesion(tokenCAO) {
+  cache.delete(tokenCAO);
 }
 
 function limpiarExpirados(ahora) {
@@ -112,5 +152,5 @@ async function obtenerAccessToken() {
   return accessToken;
 }
 
-// TIMEOUT_EXCHANGE_MS se exporta solo para pruebas.
-module.exports = { obtenerAccessToken, TIMEOUT_EXCHANGE_MS };
+// TIMEOUT_EXCHANGE_MS y TIMEOUT_LOGOUT_MS se exportan solo para pruebas.
+module.exports = { obtenerAccessToken, olvidarSesion, TIMEOUT_EXCHANGE_MS, TIMEOUT_LOGOUT_MS };

@@ -5,7 +5,10 @@
  * capacidades calculadas por el dominio, que el front usa para decidir modos y navegación.
  */
 
-const { capacidades } = require('../../domain/compartido/permisos');
+const { capacidades }         = require('../../domain/compartido/permisos');
+const caoAuthClient           = require('../../infrastructure/cao/caoAuthClient');
+const tokenManager            = require('../../infrastructure/cati/tokenManager');
+const { obtenerContexto }     = require('../../infrastructure/http/contextoSolicitud');
 
 // GET /auth/sesion
 function obtenerSesion(req, res) {
@@ -30,4 +33,14 @@ function mantenerSesion(req, res) {
   res.status(204).end();
 }
 
-module.exports = { obtenerSesion, mantenerSesion };
+// POST /auth/salir — logout del lado de SIP. CAO no tiene logout conocido (P9): el token deja de
+// servir en este backend (lista de revocados hasta su vencimiento máximo en CAO) y se olvida el
+// accessToken de CATI asociado. El front borra su copia después de esta llamada.
+function cerrarSesion(req, res) {
+  const token = obtenerContexto()?.tokenCAO;
+  caoAuthClient.revocarSesionLocal(token);
+  tokenManager.olvidarSesion(token);
+  res.status(204).end();
+}
+
+module.exports = { obtenerSesion, mantenerSesion, cerrarSesion };

@@ -5,12 +5,21 @@
  *   Header Authorization: Bearer {jwt}
  * El login ocurre en otra aplicación; este backend nunca ve credenciales de usuario.
  *
- * Los tokens válidos se cachean en memoria un tiempo corto (TTL_VALIDACION_MS, acotado por el
- * `exp` del JWT) para no llamar a CAO en cada request de la misma pantalla.
+ * Los tokens válidos se cachean en memoria un tiempo corto (TTL_VALIDACION_MS) para no llamar a
+ * CAO en cada request de la misma pantalla.
  *
- * Además, cada request autenticado renueva la sesión en CAO (ventana deslizante) con:
- *   POST {CAO_BASE_URL}/auth/keepalive   → { nuevaExpiracion }
+ * Vigencia de la sesión en CAO (confirmada por David, 2026-12-07; ver Arquitectura/CAO.md): el token
+ * vence a los 30 minutos sin uso; cada keepalive la extiende unos 15 minutos y la vida máxima es de
+ * 2 horas desde el login, aun con keepalive. El keepalive no emite un token nuevo ni cambia el `exp`
+ * del JWT, por eso aquí no se revisa el `exp`: decide CAO.
+ *   POST {CAO_BASE_URL}/auth/keepalive
  * El keepalive no bloquea el request y se limita a uno por token cada INTERVALO_KEEPALIVE_MS.
+ *
+ * Logout (revocarSesionLocal): CAO no documenta un endpoint de logout (P9). Al salir, SIP pone el
+ * token en una lista de revocados en memoria hasta que CAO lo vencería de todos modos (2 h): desde
+ * ese momento este backend lo rechaza con 401 aunque CAO lo siga aceptando. La lista es por
+ * instancia del App Service (con varias instancias, cada una aprende la revocación solo si el
+ * logout pasó por ella; con una sola instancia, que es lo actual, cubre todo).
  */
 
 const env = require('../../config/env');
@@ -22,6 +31,9 @@ const INTERVALO_KEEPALIVE_MS = 60 * 1000;
 const TIMEOUT_CAO_MS = 5000; // validar_token y keepalive; la misma señal cubre la lectura del cuerpo
 const MENSAJE_CAO_NO_DISPONIBLE = 'No se pudo validar la sesión: CAO no está disponible';
 const ultimoKeepAlive = new Map(); // jwt → timestamp del último keepalive enviado
+
+const VIDA_MAXIMA_SESION_CAO_MS = 2 * 60 * 60 * 1000; // tope absoluto de CAO
+const revocados = new Map(); // jwt → hasta cuándo se rechaza (ms)
 
 function errorNoAutenticado(mensaje) {
   const err = new Error(mensaje);
@@ -146,11 +158,12 @@ async function consultarCao(token) {
  */
 async function validarToken(token) {
   const ahora = Date.now();
+  if (estaRevocado(token, ahora)) throw errorNoAutenticado('La sesión se cerró');
   const enCache = cache.get(token);
   if (enCache && ahora < enCache.expiraEn) return enCache.usuario;
   cache.delete(token);
 
-  // El `exp` del JWT no se revisa localmente: el keepalive renueva la sesión en CAO sin emitir un
+  // El `exp` del JWT no se revisa localmente: el keepalive extiende la sesión en CAO sin emitir un
   // token nuevo, así que el `exp` original no indica que la sesión venció. CAO decide.
   const claims  = decodificarPayloadJwt(token);
   const cuerpo  = await consultarCao(token);
@@ -169,6 +182,31 @@ function limpiarExpirados(ahora) {
   for (const [clave, enviadoEn] of ultimoKeepAlive) {
     if (ahora - enviadoEn >= INTERVALO_KEEPALIVE_MS) ultimoKeepAlive.delete(clave);
   }
+  for (const [clave, hasta] of revocados) {
+    if (ahora >= hasta) revocados.delete(clave);
+  }
+}
+
+function estaRevocado(token, ahora) {
+  const hasta = revocados.get(token);
+  if (hasta === undefined) return false;
+  if (ahora < hasta) return true;
+  revocados.delete(token);
+  return false;
+}
+
+/**
+ * Logout del lado de SIP: el token deja de servir en este backend de inmediato (401), aunque CAO lo
+ * siga aceptando hasta su vencimiento. Limpia la validación cacheada y el control de keepalive.
+ * @param {string} token
+ */
+function revocarSesionLocal(token) {
+  if (typeof token !== 'string' || token === '') return;
+  const ahora = Date.now();
+  revocados.set(token, ahora + VIDA_MAXIMA_SESION_CAO_MS);
+  cache.delete(token);
+  ultimoKeepAlive.delete(token);
+  limpiarExpirados(ahora);
 }
 
 /**
@@ -180,6 +218,7 @@ function limpiarExpirados(ahora) {
  */
 async function mantenerSesionActiva(token) {
   const ahora = Date.now();
+  if (estaRevocado(token, ahora)) return;
   const enviadoEn = ultimoKeepAlive.get(token);
   if (enviadoEn && ahora - enviadoEn < INTERVALO_KEEPALIVE_MS) return;
   ultimoKeepAlive.set(token, ahora);
@@ -208,4 +247,4 @@ async function mantenerSesionActiva(token) {
 }
 
 // mapearUsuario y TIMEOUT_CAO_MS se exportan solo para pruebas.
-module.exports = { validarToken, mantenerSesionActiva, mapearUsuario, TIMEOUT_CAO_MS };
+module.exports = { validarToken, mantenerSesionActiva, revocarSesionLocal, mapearUsuario, TIMEOUT_CAO_MS };
