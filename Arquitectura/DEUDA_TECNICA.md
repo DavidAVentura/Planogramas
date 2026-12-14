@@ -140,6 +140,7 @@ aquí en la etapa de cierre.
 | DT-126 | `gitleaks git` y el rechazo del marcador no escanean el diff propio de los commits de merge (`merge --no-ff`): un secreto introducido al resolver un conflicto y borrado en un commit posterior del mismo push solo lo vería `gitleaks dir .` si siguiera en el árbol; probar `--log-opts="-m ..."` en la calibración | Baja | CI | 2026-12-02 · plan `2026-12-02-hardening-front-ci` | Abierta |
 | DT-127 | 29 errores previos de stylelint en el front (orden de selectores, `currentcolor`, `break-word`, tokens de `border-radius`); en el CI el paso de stylelint es informativo hasta corregirlos | Baja | front | 2026-12-14 · H9 | Abierta |
 | DT-128 | Una identidad OIDC por ambiente (DEV y PROD) con rol mínimo solo sobre su App Service y Static Web App y credencial federada `environment:<ambiente>`; hoy se usa la identidad existente, con permiso sobre todo `RG-scraping` | Media | CI · infra | 2026-12-14 · H9 | Abierta (mesa de ayuda) |
+| DT-129 | La lista de tokens revocados por `POST /auth/salir` vive en memoria de cada instancia: con varias instancias del App Service, el logout solo lo conoce la instancia que lo recibió (residual acotado por las 2 h de CAO) | Baja | back | 2026-12-14 · sección 6 | Abierta (aceptada mientras haya una instancia) |
 
 ## Detalle
 
@@ -604,4 +605,10 @@ Origen: decisión de David del 2026-12-14 (H9 pasa del backlog a la remediación
 - **DT-127**: corregir los 29 errores de stylelint con revisión de UX y quitar `continue-on-error` del paso.
 - **DT-128**: pedir a IT las identidades por ambiente (mesa de ayuda); al tenerlas, mover `azure/login` al job con
   `environment:` y quitar `aprobacion-prod`.
+
+### DT-129 — Logout del lado de SIP por instancia
+
+Origen: sección 6 del ARRANQUE de remediación (2026-12-14). `POST /auth/salir` revoca el token en memoria. Si el App
+Service escala a varias instancias, mover la lista a un almacén compartido (tabla en SQL con vencimiento o Redis) o
+usar el logout de CAO si Nova lo publica (P9).
 

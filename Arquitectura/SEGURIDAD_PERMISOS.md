@@ -77,7 +77,7 @@ primera línea del archivo. `routes/index.js` no lleva reglas: cada `*.routes.js
 | `adjuntos` | — | `GET /:id/url-descarga` → I (misma restricción sobre la versión del adjunto, SIP-08) · `POST /:id/subida`, `PUT /:id`, `DELETE /:id` → A |
 | `agenteExtractor` | A (router) | — |
 | `asignaciones` | A (router) + PLA001 | — |
-| `auth` | — (excepción: solo autenticado) | `GET /sesion`, `POST /keepalive` |
+| `auth` | — (excepción: solo autenticado) | `GET /sesion`, `POST /keepalive`, `POST /salir` (logout del lado de SIP; ver `CAO.md`) |
 | `catalogo` | A (router) | — |
 | `consolidado` (`/consolidado/tiendas…`) | A (router) | `GET /tiendas` y `GET /tiendas/exportar` → además `validarQuery` y limitador por usuario (60/min y 5/min), en ese orden después de A · `GET /tiendas/filtros` → solo A |
 | `evidencias` | I (router) | — |

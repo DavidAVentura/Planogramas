@@ -290,6 +290,18 @@ Vista de solo lectura del analista (Productos → Por tienda): todas las combina
 
 ---
 
+## 0. Sesión (CAO)
+
+| Método | Ruta | Permiso | Descripción | Contrato |
+|---|---|---|---|---|
+| `GET` | `/auth/sesion` | autenticado | Usuario de la sesión (lista blanca) y capacidades | `Contratos/00_auth/GET_auth_sesion.md` |
+| `POST` | `/auth/keepalive` | autenticado | Latido del front; el backend extiende la sesión en CAO | — |
+| `POST` | `/auth/salir` | autenticado | Logout del lado de SIP: el token deja de servir en este backend | `Contratos/00_auth/POST_auth_salir.md` |
+
+Qué es CAO, vigencias de la sesión y logout: `Arquitectura/CAO.md`.
+
+---
+
 ## Notas generales de diseño
 
 - **Autenticación**: todos los endpoints (salvo `/health`) requieren el JWT de usuario emitido por CAO. El header es `Authorization: Bearer {token}`. El backend lo valida con `GET {CAO_BASE_URL}/auth/validar_token` y, sin esperar, renueva la sesión en CAO con `POST {CAO_BASE_URL}/auth/keepalive` (máximo uno por token cada 60 s; nunca bloquea el request).
