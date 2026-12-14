@@ -21,17 +21,16 @@ feature/xxx ─merge─▶ develop ── push ──▶ develop ──(GitHub A
                         └─ff─▶ main ──── push ──▶ main ─────(GitHub Actions)──▶ Azure PROD
 ```
 
-| Rama | Ambiente | Workflow (`.github/workflows/`) | Recurso de Azure |
+| Rama | Ambiente | Workflow (`.github/workflows/`) | Recursos de Azure |
 |---|---|---|---|
-| `develop` | DEV | `develop_planogramas-api-dev.yml` | App Service `planogramas-api-dev` (carpeta `back/`) |
-| `develop` | DEV | `develop_planogramas-front-dev.yml` | Static Web App de DEV (carpeta `front/`) |
-| `main` | PROD | `main_planogramas-api-prod.yml` | App Service `planogramas-api-prod` (carpeta `back/`) |
-| `main` | PROD | `main_planogramas-front-prod.yml` | Static Web App de prod (`agreeable-forest-0c6b1160f.6.azurestaticapps.net`) |
+| `develop` | DEV | `publicar.yml` | App Service `planogramas-api-dev` (carpeta `back/`) y Static Web App de DEV (carpeta `front/`) |
+| `main` | PROD | `publicar.yml` (con aprobación) | App Service `planogramas-api-prod` y Static Web App de prod (`agreeable-forest-0c6b1160f.6.azurestaticapps.net`) |
+| cualquier otra / PR | — | `ci.yml` (solo verifica) | — |
 
-Los cuatro workflows viven en **todas** las ramas. Cada uno filtra por su rama (`on: push:
-branches`) y tiene el candado `if: github.repository == 'DavidAVentura/Planogramas'`, así que en
-`origin` no se ejecutan. Para agregar o editar un workflow se hace en `develop` de `origin` y se
-promueve como cualquier otro cambio, nunca editándolo solo en el fork o solo en una rama.
+Los dos workflows viven en **todas** las ramas. `publicar.yml` solo despliega desde `develop` y `main` y tiene el
+candado `if: github.repository == 'DavidAVentura/Planogramas'` en el job que elige el ambiente, así que en
+`origin` solo corre su CI. Para agregar o editar un workflow se hace en `develop` de `origin` y se promueve como
+cualquier otro cambio, nunca editándolo solo en el fork o solo en una rama. Detalle en la sección 6, "CI/CD (H9)".
 
 ## 2. Preparación (una vez por clon)
 
@@ -179,17 +178,17 @@ Puntos de restauración (UTC): `db-planogramas` ____ · `OTB` ____
 
 - Ejecuciones: https://github.com/DavidAVentura/Planogramas/actions
 - Qué dispara cada workflow:
-  - `develop_planogramas-api-dev.yml`: push a `develop` que toque `back/**` o el propio workflow.
-  - `develop_planogramas-front-dev.yml`: push a `develop` que toque `front/**` o el propio workflow.
-  - `main_planogramas-front-prod.yml`: push a `main` que toque `front/**` o el propio workflow.
-  - `main_planogramas-api-prod.yml`: **cualquier** push a `main` (no tiene filtro de rutas).
-  - `secretos-gitleaks.yml`: **todo** push a cualquier rama y `workflow_dispatch`, en `origin` y en el fork
-    (solo escanea; no usa secrets ni despliega). Es el único que ve los push solo de documentación.
-- Los cuatro workflows de despliegue escanean secretos con gitleaks **antes** de construir o desplegar: un
-  rojo de gitleaks no despliega (ver "Escaneo de secretos (gitleaks)" en la sección 6).
-- Si un push no toca la carpeta de un workflow, ese workflow no se ejecuta; eso es normal.
-- Todos admiten `workflow_dispatch`: para relanzar un despliegue sin commit nuevo, usar
-  "Run workflow" en la pestaña Actions del fork.
+  - `ci.yml`: todo PR y todo push a ramas que no son `develop` ni `main`, en `origin` y en el fork. Solo verifica
+    (gitleaks, back y front); no usa secrets ni despliega.
+  - `publicar.yml`: todo push a `develop` o `main` (sin filtro de rutas) y `workflow_dispatch`. Primero corre el CI
+    completo (lo llama como `workflow_call`); después publica solo la parte que cambió (`back/` → API,
+    `front/` → Static Web App; un cambio en `.github/` publica las dos). Un push solo de documentación corre el CI
+    y no despliega nada.
+- Un rojo del CI (incluido gitleaks) no despliega.
+- PROD queda en espera de aprobación en el job "Aprobación de PROD" (environment `produccion`): un revisor
+  distinto de quien hizo el push lo aprueba en la pestaña Actions del fork.
+- Relanzar sin commit nuevo: "Run workflow" de `publicar.yml` en la rama (`develop` o `main`), con
+  `que` = `cambios`, `todo`, `api` o `front`. Desde otra rama falla a propósito.
 
 ## 6. Configuración por ambiente
 
@@ -284,8 +283,8 @@ workflow** del front (`workflow_dispatch`).
 debe tener el formato `https://host[:puerto]/ruta`, sin comodines, espacios ni query. El workflow la valida
 antes del build y vuelve a validarla al escribir la CSP: si falta o no cumple, **el despliegue falla**.
 
-Los workflows del backend se autentican en Azure con OIDC (secrets `AZUREAPPSERVICE_*`). La
-identidad necesita una credencial federada por rama (`refs/heads/develop` y `refs/heads/main`).
+El despliegue del backend se autentica en Azure con OIDC (secrets `AZUREAPPSERVICE_*`). La
+identidad necesita una credencial federada por rama (`refs/heads/develop` y `refs/heads/main`). Ver "CI/CD (H9)".
 
 ### Cabeceras de seguridad (CSP)
 
@@ -312,6 +311,45 @@ curl -sI "https://<swa>/auth?token=x"
 curl -sI https://<swa>/planogramas/123          # ruta de fallback
 curl -sI https://<swa>/assets/<archivo>.js
 ```
+
+### CI/CD (H9)
+
+Esquema común con Scraping (decisión del 2026-12-14): nada llega a DEV o PROD sin pasar el CI, y nada se publica
+desde un equipo.
+
+**`ci.yml` (bloqueante).** Tres jobs en paralelo, runner `ubuntu-24.04`, Node `24.11.0`:
+
+| Job | Pasos |
+|---|---|
+| Secretos | gitleaks (acción local `.github/actions/gitleaks`, con prueba de reglas) |
+| Back | `npm ci` · `node --check` de `index.js`, `src/` y `scripts/` · `npm test` (`NODE_ENV=test`) · `npm audit --omit=dev --audit-level=high` |
+| Front | `npm ci` · `oxlint` · stylelint (**informativo** hasta cerrar DT-127) · `npm test` · `npm audit --omit=dev --audit-level=high` · `tsc -b && vite build` con una URL ficticia |
+
+`npm audit` falla en vulnerabilidades altas o críticas de dependencias de producción: se corrige actualizando la
+dependencia (versión exacta, `.npmrc`), no desactivando el paso.
+
+**`publicar.yml`.** `ambiente` (rama → DEV/PROD y qué cambió) → `ci` → `aprobacion-prod` (solo PROD) →
+paquete/build → despliegue.
+
+- **API:** el paquete se arma con `package.json`, `package-lock.json`, `index.js`, `src/` y `npm ci --omit=dev`.
+  No viajan `test/`, `scripts/` (incluye `migracion-dev-prod`, DT-69), `knexfile.prod.js`, `conexion.prod.json`
+  ni `.env`; el job falla si alguno aparece.
+- **Front:** build con `VITE_API_URL` (PROD) o `VITE_API_URL_DEV` (DEV) y verificación del bundle antes de
+  publicar: contiene la API de su ambiente, no la del otro, no serializa variables `VITE_` y no tiene la URL de
+  n8n. Se publica ese mismo `dist` (sin Oryx).
+- **Aprobación de PROD:** environment `produccion` del fork (Settings → Environments) con **revisores requeridos**
+  (David y Nohemi, mínimo 1, *Prevent self-review*) y **Deployment branches** = solo `main`. Sin esa
+  configuración el environment se crea solo y no pide aprobación: configurarlo **antes** del primer push a `main`
+  con este workflow.
+- **Versiones fijas:** runner, Node y acciones por SHA con la versión en comentario. Subirlas en un commit propio.
+  La acción `Azure/static-web-apps-deploy` se fijó al SHA del tag `v1`: verificar en el primer run.
+
+**Identidad de despliegue (temporal).** Se sigue usando la identidad OIDC actual (`AZUREAPPSERVICE_*`), con
+credenciales federadas por rama. Por eso la aprobación va en un job aparte sin OIDC: si el job que hace
+`azure/login` declarara `environment:`, el subject del token pasaría a `environment:produccion` y la identidad
+actual lo rechazaría. **Pendiente (DT-128):** una identidad por ambiente (DEV y PROD), con rol mínimo solo sobre
+su App Service y su Static Web App (hoy la identidad tiene permiso sobre todo `RG-scraping`) y credencial federada
+`environment:<ambiente>`; al tenerla, el login pasa al job con `environment:` y se borra `aprobacion-prod`.
 
 ### Escaneo de secretos (gitleaks)
 
