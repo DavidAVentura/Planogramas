@@ -1,0 +1,113 @@
+# CI bloqueante (H9, esquema de Scraping). Corre en origin y en el fork; no usa secrets ni despliega.
+#
+# - En cada PR y en cada push a ramas que no son develop ni main.
+# - En develop y main lo llama publicar.yml (workflow_call) antes de desplegar, para no correrlo dos veces.
+# - Cualquier falla detiene el pipeline: secretos (gitleaks), back (sintaxis, pruebas, npm audit) y
+#   front (lint, tipos, pruebas, npm audit, build).
+#
+# Versiones fijas: runner ubuntu-24.04, Node 24.11.0 y acciones por SHA (comentario con la versión).
+# Para subirlas: un commit propio que cambie la versión y el SHA (DESPLIEGUE_AZURE.md, "CI/CD").
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches-ignore:
+      - develop
+      - main
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  NODE_VERSION: '24.11.0'
+  # URL ficticia solo para compilar en CI; el build que se publica usa la variable del ambiente.
+  VITE_API_URL_CI: 'https://api-ci.ejemplo.com/api/v1'
+
+jobs:
+  secretos:
+    name: Secretos (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/gitleaks
+        with:
+          probar-reglas: 'true'
+
+  back:
+    name: Back (sintaxis, pruebas, auditoría)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: back
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: back/package-lock.json
+      - name: npm ci
+        run: npm ci
+      - name: Sintaxis (node --check)
+        run: |
+          set -euo pipefail
+          find index.js src scripts -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Pruebas (node:test)
+        env:
+          NODE_ENV: test
+        run: npm test
+      - name: Dependencias vulnerables (altas y críticas, solo producción)
+        run: npm audit --omit=dev --audit-level=high
+
+  front:
+    name: Front (lint, tipos, pruebas, auditoría, build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: front
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: front/package-lock.json
+      - name: npm ci
+        run: npm ci
+      - name: Lint de TypeScript/React (oxlint, bloqueante)
+        run: npx oxlint
+      - name: Lint de CSS (stylelint, informativo hasta cerrar DT-127)
+        # 29 errores de estilo previos al CI (orden de selectores, palabras clave, tokens). Se corrigen con
+        # revisión de UX en su propio cambio; al cerrar DT-127 se quita continue-on-error.
+        continue-on-error: true
+        run: npm run lint:css
+      - name: Pruebas (Vitest)
+        run: npm test
+      - name: Dependencias vulnerables (altas y críticas, solo producción)
+        run: npm audit --omit=dev --audit-level=high
+      - name: Tipos y build (tsc -b && vite build)
+        env:
+          VITE_API_URL: ${{ env.VITE_API_URL_CI }}
+        run: |
+          node scripts/configSwa.mjs validar
+          npm run build
+          node scripts/configSwa.mjs aplicar

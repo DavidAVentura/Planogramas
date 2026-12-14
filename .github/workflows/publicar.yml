@@ -1,0 +1,288 @@
+# Publicación a Azure por ambiente (H9, esquema de Scraping). Reemplaza los cuatro workflows anteriores
+# (develop_planogramas-*-dev.yml y main_planogramas-*-prod.yml).
+#
+#   develop → DEV   (planogramas-api-dev  + Static Web App de DEV), sin aprobación.
+#   main    → PROD  (planogramas-api-prod + Static Web App de PROD), con aprobación en el environment
+#                   "produccion" (David y Nohemi; mínimo 1, sin autoaprobación).
+#   Otra rama → falla en el job "ambiente": nada se publica fuera de develop y main.
+#
+# Orden: ambiente → CI completo (ci.yml) → [aprobación en PROD] → paquete/build → despliegue.
+# Se publica exactamente el paquete o el dist compilado en este mismo run.
+# Solo publica en el fork (DavidAVentura/Planogramas); en origin el job "ambiente" no corre.
+#
+# IDENTIDAD (temporal): se usa la identidad OIDC que ya existe (secrets AZUREAPPSERVICE_*), con sus credenciales
+# federadas por rama (refs/heads/develop y refs/heads/main). Por eso la aprobación de PROD va en un job
+# aparte (aprobacion-prod): si el job que hace azure/login declarara "environment:", el subject del token
+# OIDC pasaría a ser environment:produccion y la identidad actual lo rechazaría.
+# Pendiente (DT y PENDIENTES-TERCEROS P14): una identidad por ambiente con rol mínimo sobre su recurso y
+# credencial federada environment:<ambiente>; al tenerlas, el login se mueve al job con "environment:".
+
+name: Publicar
+
+on:
+  push:
+    branches:
+      - develop
+      - main
+  workflow_dispatch:
+    inputs:
+      que:
+        description: 'Qué publicar'
+        type: choice
+        options:
+          - cambios
+          - todo
+          - api
+          - front
+        default: cambios
+
+permissions: {}
+
+# Un solo despliegue por rama a la vez; no se cancela uno que ya empezó.
+concurrency:
+  group: publicar-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24.11.0'
+
+jobs:
+  ambiente:
+    name: Ambiente y alcance
+    if: github.repository == 'DavidAVentura/Planogramas'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      ambiente: ${{ steps.mapa.outputs.ambiente }}
+      app_api: ${{ steps.mapa.outputs.app_api }}
+      api: ${{ steps.alcance.outputs.api }}
+      front: ${{ steps.alcance.outputs.front }}
+    steps:
+      - name: Rama → ambiente
+        id: mapa
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          case "$REF" in
+            refs/heads/develop) echo "ambiente=dev" >> "$GITHUB_OUTPUT"; echo "app_api=planogramas-api-dev" >> "$GITHUB_OUTPUT" ;;
+            refs/heads/main)    echo "ambiente=produccion" >> "$GITHUB_OUTPUT"; echo "app_api=planogramas-api-prod" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Solo se publica desde develop (DEV) o main (PROD)."; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Qué cambió
+        id: alcance
+        env:
+          EVENTO: ${{ github.event_name }}
+          QUE: ${{ inputs.que }}
+          ANTES: ${{ github.event.before }}
+          AHORA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          api=false; front=false
+          if [ "$EVENTO" = "workflow_dispatch" ] && [ "$QUE" != "cambios" ]; then
+            [ "$QUE" = "todo" ] || [ "$QUE" = "api" ]   && api=true
+            [ "$QUE" = "todo" ] || [ "$QUE" = "front" ] && front=true
+          elif [[ "${ANTES:-}" =~ ^[0-9a-f]{40}$ ]] && ! [[ "$ANTES" =~ ^0{40}$ ]] \
+               && git cat-file -e "${ANTES}^{commit}" 2>/dev/null; then
+            cambios=$(git diff --name-only "$ANTES" "$AHORA")
+            grep -qE '^(back/|\.github/)' <<<"$cambios"  && api=true
+            grep -qE '^(front/|\.github/)' <<<"$cambios" && front=true
+          else
+            # Sin commit anterior confiable (rama nueva, dispatch "cambios"): se publica todo.
+            api=true; front=true
+          fi
+          echo "api=$api" >> "$GITHUB_OUTPUT"
+          echo "front=$front" >> "$GITHUB_OUTPUT"
+          echo "Publicar API: $api · Publicar front: $front"
+
+  # Corre también en origin (donde "ambiente" se omite), para que develop y main tengan CI en los dos repos.
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  aprobacion-prod:
+    name: Aprobación de PROD
+    needs: [ambiente, ci]
+    if: needs.ambiente.outputs.ambiente == 'produccion'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Revisores requeridos y rama permitida (solo main) se configuran en el fork:
+    # Settings → Environments → produccion. Este job no usa secrets ni OIDC.
+    environment: produccion
+    permissions: {}
+    steps:
+      - run: echo "Publicación a PROD aprobada para ${{ github.sha }}."
+
+  # ─── API ──────────────────────────────────────────────────────────────────────
+
+  api-paquete:
+    name: API — paquete
+    needs: [ambiente, ci]
+    if: needs.ambiente.outputs.api == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: back/package-lock.json
+      - name: Paquete de producción (sin devDependencies, pruebas ni scripts de operador)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/paquete"
+          cp back/package.json back/package-lock.json back/index.js "$RUNNER_TEMP/paquete/"
+          cp -R back/src "$RUNNER_TEMP/paquete/"
+          cd "$RUNNER_TEMP/paquete"
+          npm ci --omit=dev
+          # Nunca deben viajar: configuración local, conexión de PROD, pruebas ni scripts de operador.
+          for prohibido in .env conexion.prod.json knexfile.prod.js test scripts; do
+            if [ -e "$prohibido" ]; then echo "::error::El paquete contiene $prohibido"; exit 1; fi
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: api-paquete
+          path: ${{ runner.temp }}/paquete
+          include-hidden-files: false
+          retention-days: 7
+
+  api-desplegar:
+    name: API — desplegar
+    needs: [ambiente, api-paquete, aprobacion-prod]
+    # aprobacion-prod se omite en DEV: se acepta "skipped" solo cuando el ambiente no es PROD.
+    if: >-
+      always() &&
+      needs.api-paquete.result == 'success' &&
+      (needs.aprobacion-prod.result == 'success' ||
+       (needs.aprobacion-prod.result == 'skipped' && needs.ambiente.outputs.ambiente == 'dev'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: api-paquete
+          path: paquete
+
+      - name: Login a Azure (OIDC, identidad actual — ver encabezado)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        with:
+          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_7856561568F44FF09649B8F7C7440F71 }}
+          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_8BB33C2EB20E4E8EB2ABD951D3FF97B4 }}
+          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_6AFA339C713E461DBD047CB2AF86B444 }}
+
+      - name: Desplegar al App Service
+        uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3.0.8
+        with:
+          app-name: ${{ needs.ambiente.outputs.app_api }}
+          package: paquete
+          startup-command: 'node index.js'
+
+  # ─── Front ────────────────────────────────────────────────────────────────────
+
+  front-build:
+    name: Front — build del ambiente
+    needs: [ambiente, ci]
+    if: needs.ambiente.outputs.front == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: front/package-lock.json
+
+      - name: Build con la URL de la API del ambiente
+        working-directory: front
+        env:
+          AMBIENTE: ${{ needs.ambiente.outputs.ambiente }}
+          URL_DEV: ${{ vars.VITE_API_URL_DEV }}
+          URL_PROD: ${{ vars.VITE_API_URL }}
+        run: |
+          set -euo pipefail
+          if [ "$AMBIENTE" = "produccion" ]; then export VITE_API_URL="$URL_PROD"; else export VITE_API_URL="$URL_DEV"; fi
+          node scripts/configSwa.mjs validar
+          npm ci
+          npm run build
+          node scripts/configSwa.mjs aplicar
+
+      - name: Verificar el bundle
+        working-directory: front
+        env:
+          AMBIENTE: ${{ needs.ambiente.outputs.ambiente }}
+          URL_DEV: ${{ vars.VITE_API_URL_DEV }}
+          URL_PROD: ${{ vars.VITE_API_URL }}
+        run: |
+          set -euo pipefail
+          origen() { node -e 'console.log(new URL(process.argv[1]).origin)' "$1"; }
+          if [ "$AMBIENTE" = "produccion" ]; then propio=$(origen "$URL_PROD"); ajeno=$(origen "$URL_DEV"); else propio=$(origen "$URL_DEV"); ajeno=$(origen "$URL_PROD"); fi
+          grep -rqF "$propio" dist/assets || { echo "::error::El bundle no contiene la API de su ambiente."; exit 1; }
+          if [ "$propio" != "$ajeno" ] && grep -rqF "$ajeno" dist; then echo "::error::El bundle contiene la API del otro ambiente."; exit 1; fi
+          # Variables serializadas (import.meta.env completo) o restos del webhook de n8n (SIP-09).
+          if grep -rqE '"VITE_[A-Z0-9_]+"\s*:' dist/assets; then echo "::error::El bundle serializa variables VITE_."; exit 1; fi
+          if grep -rqiE 'n8n\.cloud|/webhook/planograma' dist; then echo "::error::El bundle contiene la URL de n8n."; exit 1; fi
+          echo "Bundle verificado para $AMBIENTE."
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: front-dist
+          path: front/dist
+          retention-days: 7
+
+  front-desplegar:
+    name: Front — desplegar
+    needs: [ambiente, front-build, aprobacion-prod]
+    if: >-
+      always() &&
+      needs.front-build.result == 'success' &&
+      (needs.aprobacion-prod.result == 'success' ||
+       (needs.aprobacion-prod.result == 'skipped' && needs.ambiente.outputs.ambiente == 'dev'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: front-dist
+          path: dist
+
+      - name: Token del Static Web App del ambiente
+        id: token
+        env:
+          AMBIENTE: ${{ needs.ambiente.outputs.ambiente }}
+        run: |
+          if [ "$AMBIENTE" = "produccion" ]; then echo "nombre=AZURE_STATIC_WEB_APPS_API_TOKEN" >> "$GITHUB_OUTPUT"; else echo "nombre=AZURE_STATIC_WEB_APPS_API_TOKEN_DEV" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Desplegar a Static Web App (dist ya compilado y verificado)
+        # Tag v1 fijado por SHA; verificar en el primer run que la acción resuelve igual que @v1.
+        uses: Azure/static-web-apps-deploy@1a947af9992250f3bc2e68ad0754c0b0c11566c9 # v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets[steps.token.outputs.nombre] }}
+          action: upload
+          app_location: dist
+          skip_app_build: true
+          skip_api_build: true
