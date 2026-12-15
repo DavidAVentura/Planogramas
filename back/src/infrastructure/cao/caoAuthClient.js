@@ -28,7 +28,7 @@ const TTL_VALIDACION_MS = 2 * 60 * 1000;
 const cache = new Map(); // jwt → { usuario, expiraEn }
 
 const INTERVALO_KEEPALIVE_MS = 60 * 1000;
-const TIMEOUT_CAO_MS = 5000; // validar_token y keepalive; la misma señal cubre la lectura del cuerpo
+const TIMEOUT_CAO_MS = 15_000; // validar_token y keepalive; la misma señal cubre la lectura del cuerpo (DT-130: 5 s sacaba al usuario en picos de CAO)
 const MENSAJE_CAO_NO_DISPONIBLE = 'No se pudo validar la sesión: CAO no está disponible';
 const ultimoKeepAlive = new Map(); // jwt → timestamp del último keepalive enviado
 
