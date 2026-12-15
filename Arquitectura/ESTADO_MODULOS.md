@@ -189,7 +189,7 @@ El orden de desarrollo sigue `Arquitectura/ENDPOINTS.md` y las carpetas de
   matrices en `Arquitectura/SEGURIDAD_PERMISOS.md`.
   - Vive en `domain/compartido/permisos.js` (códigos y reglas puras) y
     `infrastructure/http/middlewares/autorizacion.js` (`requiereAnalista` = A, `requiereImplementador`
-    = I, `requierePermiso(...)`). La respuesta de CAO se normaliza y congela en `caoAuthClient.js`. `validar_token` y keepalive con timeout de 5 s; un 200 con cuerpo no JSON es 503.
+    = I, `requierePermiso(...)`). La respuesta de CAO se normaliza y congela en `caoAuthClient.js`. `validar_token` y keepalive con timeout de 15 s (5 s en H5; subido el 2026-12-15 por DT-130); un 200 con cuerpo no JSON es 503.
   - **Proteger una ruta nueva**: `router.use(requiereAnalista)` como primera línea del
     `*.routes.js` (o guard por ruta si mezcla reglas), más `requierePermiso(...)` si hay un permiso
     propio, y una fila en `back/test/http/matrizPermisos.test.js`. `back/test/http/rutasProtegidas.test.js`

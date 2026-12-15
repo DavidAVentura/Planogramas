@@ -54,7 +54,7 @@ describe('autenticacion con CAO caído (H5)', () => {
     assert.deepEqual(cuerpo, { error: { code: 'SERVICE_UNAVAILABLE', message: MENSAJE_CAO } });
     assert.equal(ejecuciones, 0);
     assert.ok(!JSON.stringify(cuerpo).includes('999999'));
-    assert.deepEqual(ms, [5000]);
+    assert.deepEqual(ms, [15000]);
 
     // Segunda petición con el mismo token: vuelve a consultar a CAO (no quedó en caché).
     const antes = llamadas.length;

@@ -91,7 +91,7 @@ test('A-01 CAO colgado: validarToken → 503 sin details, causa TimeoutError, no
   assert.equal(err.message, MENSAJE_CAO);
   assert.equal(err.details, undefined);
   assert.equal(err.cause.name, 'TimeoutError');
-  assert.deepEqual(ms, [5000]);
+  assert.deepEqual(ms, [15000]);
 
   // No quedó en caché: la segunda llamada vuelve a ir a CAO.
   const segunda = validarToken(token).then(() => null, (e) => e);
@@ -172,7 +172,7 @@ test('A-04 keepalive colgado: resuelve sin rechazar, mantiene la caché y permit
     process.off('unhandledRejection', alRechazar);
   }
   assert.deepEqual(noManejadas, []);
-  assert.deepEqual(ms, [5000, 5000]); // A-19: validar y keepalive
+  assert.deepEqual(ms, [15000, 15000]); // A-19: validar y keepalive
 
   // El token sigue en caché: validarToken no llama a fetch.
   await validarToken(token);
@@ -185,6 +185,6 @@ test('A-04 keepalive colgado: resuelve sin rechazar, mantiene la caché y permit
   assert.ok(!util.inspect(warn.mock.calls.map((c) => c.arguments)).includes(token));
 });
 
-test('A-19 CAO: la constante exportada es 5000', () => {
-  assert.equal(TIMEOUT_CAO_MS, 5000);
+test('A-19 CAO: la constante exportada es 15000 (DT-130)', () => {
+  assert.equal(TIMEOUT_CAO_MS, 15000);
 });
