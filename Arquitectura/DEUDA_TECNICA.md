@@ -141,6 +141,8 @@ aquí en la etapa de cierre.
 | DT-127 | 29 errores previos de stylelint en el front (orden de selectores, `currentcolor`, `break-word`, tokens de `border-radius`); en el CI el paso de stylelint es informativo hasta corregirlos | Baja | front | 2026-12-14 · H9 | Abierta |
 | DT-128 | Una identidad OIDC por ambiente (DEV y PROD) con rol mínimo solo sobre su App Service y Static Web App y credencial federada `environment:<ambiente>`; hoy se usa la identidad existente, con permiso sobre todo `RG-scraping` | Media | CI · infra | 2026-12-14 · H9 | Abierta (mesa de ayuda) |
 | DT-129 | La lista de tokens revocados por `POST /auth/salir` vive en memoria de cada instancia: con varias instancias del App Service, el logout solo lo conoce la instancia que lo recibió (residual acotado por las 2 h de CAO) | Baja | back | 2026-12-14 · sección 6 | Abierta (aceptada mientras haya una instancia) |
+| DT-130 | El timeout de 5 s hacia CAO (H5, `TIMEOUT_CAO_MS`) responde 503 cuando CAO tarda más; al cargar la app con un token guardado, el front trata cualquier error de `GET /auth/sesion` como no autenticado y muestra "Acceso restringido", así que una lentitud de CAO saca al usuario (3 timeouts en ~45 min en DEV el 2026-12-15) | Media | back · front | 2026-12-15 · publicación de la cola de seguridad a DEV | Abierta |
+| DT-131 | `CORS_ORIGIN=*` en App Settings de `planogramas-api-dev`: la API de DEV acepta cualquier origen en lugar de solo su Static Web App (la sesión va en `Authorization`, no en cookies, por eso el riesgo es bajo) | Baja | infra | 2026-12-15 · publicación de la cola de seguridad a DEV | Abierta (configuración) |
 
 ## Detalle
 
@@ -612,3 +614,17 @@ Origen: sección 6 del ARRANQUE de remediación (2026-12-14). `POST /auth/salir`
 Service escala a varias instancias, mover la lista a un almacén compartido (tabla en SQL con vencimiento o Redis) o
 usar el logout de CAO si Nova lo publica (P9).
 
+
+### DT-130 — Timeout de CAO y salida del usuario al cargar
+
+Origen: verificación en DEV del 2026-12-15 (log de `planogramas-api-dev`: `TimeoutError` en `validarToken` para
+`POST /auth/keepalive` a las 16:48 y `GET /auth/sesion` a las 17:04 UTC; en reposo CAO responde en 65–670 ms). Antes
+de H5 no había timeout y una respuesta lenta solo demoraba. Opciones a evaluar por `/desarrollo`: subir
+`TIMEOUT_CAO_MS`, un reintento corto en `validarToken`, y que `AuthContext` distinga 503 (pantalla "No se pudo validar
+la sesión con CAO" con reintento, conservando el token) de 401. Revisar antes de promover a PROD.
+
+### DT-131 — CORS abierto en DEV
+
+Origen: verificación en DEV del 2026-12-15 (`Access-Control-Allow-Origin: *` en preflight y en `/health`). Ya estaba
+así antes de la publicación. Corregir en App Settings con la URL de la Static Web App de DEV; confirmar que PROD tiene
+su Static Web App y no `*`.
